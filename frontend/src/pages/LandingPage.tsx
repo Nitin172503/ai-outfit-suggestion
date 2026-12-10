@@ -2,18 +2,16 @@ import { useState } from "react";
 import { Link, Navigate, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { ApiError } from "../api/client";
+import { DEMO_EMAIL, DEMO_PASSWORD } from "../constants";
 import BrandMark from "../components/BrandMark";
 
-const DEMO_EMAIL = "demo@outfitai.app";
-const DEMO_PASSWORD = "OutfitDemo123!";
-
 export default function LandingPage() {
-  const { user, login } = useAuth();
+  const { status, login } = useAuth();
   const navigate = useNavigate();
   const [demoBusy, setDemoBusy] = useState(false);
   const [demoError, setDemoError] = useState("");
 
-  if (user) return <Navigate to="/wardrobe" replace />;
+  if (status === "authed") return <Navigate to="/wardrobe" replace />;
 
   async function viewDemo() {
     setDemoBusy(true);
@@ -65,7 +63,7 @@ export default function LandingPage() {
           </div>
           {demoError && <div className="form-error">{demoError}</div>}
           <p className="hero-footnote">
-            Demo signs you into a sample account with a 13-item wardrobe already loaded — no
+            Demo signs you into a read-only sample account with a 13-item wardrobe already loaded — no
             upload required.
           </p>
         </div>

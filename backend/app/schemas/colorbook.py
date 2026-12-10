@@ -1,4 +1,6 @@
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+
+from app.schemas.wardrobe import HexColor
 
 
 class ColorSchemeOut(BaseModel):
@@ -16,7 +18,7 @@ class NamedPaletteOut(BaseModel):
 
 
 class ColorCheckRequest(BaseModel):
-    hexes: list[str]
+    hexes: list[HexColor] = Field(min_length=1, max_length=12)
 
 
 class ColorCheckResponse(BaseModel):

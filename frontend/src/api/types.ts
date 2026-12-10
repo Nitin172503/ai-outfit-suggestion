@@ -11,17 +11,21 @@ export interface AuthResponse {
   user: User;
 }
 
+export type Category = "unknown" | "top" | "bottom" | "dress" | "outerwear" | "shoes" | "accessory" | "bag";
+export type Pattern = "solid" | "striped" | "plaid" | "floral" | "graphic" | "textured" | "other";
+
 export interface WardrobeItem {
   id: number;
-  image_path: string;
-  category: string;
+  category: Category;
   primary_color: string;
   secondary_colors: string[];
-  pattern: string;
+  pattern: Pattern;
   description: string;
   classified: boolean;
   upload_source: string;
   created_at: string;
+  image_url: string;
+  thumb_url: string;
 }
 
 export interface WardrobeUploadResult {
@@ -53,7 +57,13 @@ export interface SuggestedOutfit {
   item_ids: number[];
   color_harmony: string;
   harmony_score: number;
+  match_score: number;
   rationale: string;
+}
+
+export interface SuggestionResponse {
+  suggestions: SuggestedOutfit[];
+  hints: string[];
 }
 
 export interface ColorScheme {

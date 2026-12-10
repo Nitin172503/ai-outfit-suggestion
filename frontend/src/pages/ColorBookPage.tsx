@@ -8,16 +8,24 @@ export default function ColorBookPage() {
   const [checkHexes, setCheckHexes] = useState<string[]>(["#1B2A4A", "#C19A6B"]);
   const [checkResult, setCheckResult] = useState<{ best_match: string; score: number } | null>(null);
 
+  const [error, setError] = useState("");
+
   useEffect(() => {
-    api.get<ColorScheme[]>("/api/colorbook/schemes").then(setSchemes);
-    api.get<NamedPalette[]>("/api/colorbook/palettes").then(setPalettes);
+    Promise.all([api.get<ColorScheme[]>("/api/colorbook/schemes"), api.get<NamedPalette[]>("/api/colorbook/palettes")])
+      .then(([s, p]) => {
+        setSchemes(s);
+        setPalettes(p);
+      })
+      .catch(() => setError("Couldn't load the color book. Check your connection and reload."));
   }, []);
 
   async function runCheck() {
-    const res = await api.post<{ best_match: string; score: number }>("/api/colorbook/check", {
-      hexes: checkHexes,
-    });
-    setCheckResult(res);
+    setError("");
+    try {
+      setCheckResult(await api.post<{ best_match: string; score: number }>("/api/colorbook/check", { hexes: checkHexes }));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Couldn't check that combination.");
+    }
   }
 
   function updateHex(idx: number, value: string) {
@@ -30,6 +38,7 @@ export default function ColorBookPage() {
       <p className="subtitle" style={{ marginBottom: "1.75rem" }}>
         The color-wheel rules that power every outfit suggestion.
       </p>
+      {error && <div className="form-error">{error}</div>}
 
       <section>
         <h2>Try your own combination</h2>

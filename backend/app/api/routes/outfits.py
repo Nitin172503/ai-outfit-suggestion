@@ -1,9 +1,7 @@
-from pathlib import Path
+from fastapi import APIRouter, Depends, HTTPException, Response, status
+from sqlalchemy.orm import Session, joinedload, selectinload
 
-from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy.orm import Session
-
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, get_writable_user
 from app.db.session import get_db
 from app.models.library import Library
 from app.models.outfit import Outfit, OutfitItem
@@ -15,16 +13,12 @@ from app.services import suggestion_engine
 
 router = APIRouter(prefix="/outfits", tags=["outfits"])
 
-
-def _to_public_path(disk_path: str) -> str:
-    return "/" + str(Path(disk_path)).replace("\\", "/")
+# Display order inside an outfit: head-to-toe, not insertion order.
+_CATEGORY_ORDER = {"top": 0, "dress": 0, "bottom": 1, "outerwear": 2, "shoes": 3, "bag": 4, "accessory": 5}
 
 
 def _outfit_out(outfit: Outfit) -> OutfitOut:
-    items = [link.wardrobe_item for link in outfit.item_links]
-    item_outs = [WardrobeItemOut.model_validate(i) for i in items]
-    for o in item_outs:
-        o.image_path = _to_public_path(o.image_path)
+    items = sorted((link.wardrobe_item for link in outfit.item_links), key=lambda i: (_CATEGORY_ORDER.get(i.category, 9), i.id))
     return OutfitOut(
         id=outfit.id,
         name=outfit.name,
@@ -33,8 +27,19 @@ def _outfit_out(outfit: Outfit) -> OutfitOut:
         rationale=outfit.rationale,
         library_id=outfit.library_id,
         created_at=outfit.created_at,
-        items=item_outs,
+        items=[WardrobeItemOut.model_validate(i) for i in items],
     )
+
+
+def _eager(query):
+    return query.options(selectinload(Outfit.item_links).joinedload(OutfitItem.wardrobe_item))
+
+
+def _owned_library(db: Session, library_id: int, user: User) -> Library:
+    library = db.query(Library).filter(Library.id == library_id, Library.user_id == user.id).first()
+    if not library:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Library not found")
+    return library
 
 
 @router.post("/suggest", response_model=SuggestionResponse)
@@ -46,39 +51,40 @@ def suggest(payload: SuggestionRequest, db: Session = Depends(get_db), current_u
     if len(items) < 2:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Add at least 2 wardrobe items before requesting suggestions")
 
-    wardrobe_dicts = [
-        {
-            "id": i.id,
-            "category": i.category,
-            "primary_color": i.primary_color or "#808080",
-            "description": i.description,
-        }
-        for i in items
-    ]
-
-    suggestions = suggestion_engine.generate_suggestions(wardrobe_dicts)
-    return SuggestionResponse(suggestions=suggestions)
+    suggestions, hints = suggestion_engine.generate_suggestions(
+        [
+            {
+                "id": i.id,
+                "category": i.category,
+                "primary_color": i.primary_color,
+                "pattern": i.pattern,
+                "description": i.description,
+            }
+            for i in items
+        ],
+        occasion=payload.occasion,
+        anchor_item_id=payload.anchor_item_id,
+        seed=payload.seed,
+    )
+    return SuggestionResponse(suggestions=suggestions, hints=hints)
 
 
 @router.post("/", response_model=OutfitOut, status_code=status.HTTP_201_CREATED)
-def create_outfit(payload: OutfitCreate, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+def create_outfit(payload: OutfitCreate, db: Session = Depends(get_db), current_user: User = Depends(get_writable_user)):
     items = (
         db.query(WardrobeItem)
         .filter(WardrobeItem.id.in_(payload.item_ids), WardrobeItem.user_id == current_user.id)
         .all()
     )
-    if len(items) != len(set(payload.item_ids)):
+    if len(items) != len(payload.item_ids):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "One or more wardrobe items are invalid")
-
     if payload.library_id is not None:
-        library = db.query(Library).filter(Library.id == payload.library_id, Library.user_id == current_user.id).first()
-        if not library:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, "Library not found")
+        _owned_library(db, payload.library_id, current_user)
 
     outfit = Outfit(
         user_id=current_user.id,
-        name=payload.name,
-        occasion=payload.occasion,
+        name=payload.name.strip() or "Untitled outfit",
+        occasion=payload.occasion.strip(),
         color_harmony=payload.color_harmony,
         rationale=payload.rationale,
         library_id=payload.library_id,
@@ -88,7 +94,7 @@ def create_outfit(payload: OutfitCreate, db: Session = Depends(get_db), current_
     for item in items:
         db.add(OutfitItem(outfit_id=outfit.id, wardrobe_item_id=item.id))
     db.commit()
-    db.refresh(outfit)
+    outfit = _eager(db.query(Outfit)).filter(Outfit.id == outfit.id).one()
     return _outfit_out(outfit)
 
 
@@ -98,10 +104,10 @@ def list_outfits(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    query = db.query(Outfit).filter(Outfit.user_id == current_user.id)
+    query = _eager(db.query(Outfit)).filter(Outfit.user_id == current_user.id)
     if library_id is not None:
         query = query.filter(Outfit.library_id == library_id)
-    outfits = query.order_by(Outfit.created_at.desc()).all()
+    outfits = query.order_by(Outfit.created_at.desc(), Outfit.id.desc()).all()
     return [_outfit_out(o) for o in outfits]
 
 
@@ -110,21 +116,18 @@ def update_outfit(
     outfit_id: int,
     payload: OutfitUpdate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_writable_user),
 ):
-    outfit = db.query(Outfit).filter(Outfit.id == outfit_id, Outfit.user_id == current_user.id).first()
+    outfit = _eager(db.query(Outfit)).filter(Outfit.id == outfit_id, Outfit.user_id == current_user.id).first()
     if not outfit:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Outfit not found")
 
-    if payload.library_id is not None:
-        library = db.query(Library).filter(Library.id == payload.library_id, Library.user_id == current_user.id).first()
-        if not library:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, "Library not found")
-
+    if "library_id" in payload.model_fields_set:
+        if payload.library_id is not None:
+            _owned_library(db, payload.library_id, current_user)
+        outfit.library_id = payload.library_id  # explicit null = take it out of its library
     if payload.name is not None:
-        outfit.name = payload.name
-    if payload.library_id is not None:
-        outfit.library_id = payload.library_id
+        outfit.name = payload.name.strip() or outfit.name
 
     db.commit()
     db.refresh(outfit)
@@ -132,9 +135,10 @@ def update_outfit(
 
 
 @router.delete("/{outfit_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_outfit(outfit_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+def delete_outfit(outfit_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_writable_user)):
     outfit = db.query(Outfit).filter(Outfit.id == outfit_id, Outfit.user_id == current_user.id).first()
     if not outfit:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Outfit not found")
     db.delete(outfit)
     db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

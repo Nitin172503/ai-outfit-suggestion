@@ -1,11 +1,19 @@
 from datetime import datetime
+from typing import Annotated, Literal
 
-from pydantic import BaseModel
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, computed_field
+
+from app.services.color_engine import normalize_hex
+
+Category = Literal["unknown", "top", "bottom", "dress", "outerwear", "shoes", "accessory", "bag"]
+Pattern = Literal["solid", "striped", "plaid", "floral", "graphic", "textured", "other"]
+HexColor = Annotated[str, AfterValidator(normalize_hex)]
 
 
 class WardrobeItemOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: int
-    image_path: str
     category: str
     primary_color: str
     secondary_colors: list[str]
@@ -15,8 +23,16 @@ class WardrobeItemOut(BaseModel):
     upload_source: str
     created_at: datetime
 
-    class Config:
-        from_attributes = True
+    # Photos are served from an authenticated endpoint (see routes/wardrobe.py).
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def image_url(self) -> str:
+        return f"/api/wardrobe/{self.id}/image"
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def thumb_url(self) -> str:
+        return f"/api/wardrobe/{self.id}/image?size=thumb"
 
 
 class WardrobeUploadResult(BaseModel):
@@ -25,8 +41,8 @@ class WardrobeUploadResult(BaseModel):
 
 
 class WardrobeItemUpdate(BaseModel):
-    category: str | None = None
-    primary_color: str | None = None
-    secondary_colors: list[str] | None = None
-    pattern: str | None = None
-    description: str | None = None
+    category: Category | None = None
+    primary_color: HexColor | None = None
+    secondary_colors: list[HexColor] | None = Field(default=None, max_length=5)
+    pattern: Pattern | None = None
+    description: str | None = Field(default=None, max_length=300)

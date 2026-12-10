@@ -1,6 +1,7 @@
 import { NavLink, Outlet, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import BrandMark from "./BrandMark";
+import { DEMO_EMAIL } from "../constants";
 
 const NAV_ITEMS = [
   {
@@ -56,14 +57,25 @@ export default function Layout() {
           ))}
         </nav>
         <div className="user-area">
-          <span className="user-avatar">{initial}</span>
-          <span>{user?.full_name || user?.email}</span>
+          <NavLink to="/account" className="user-link" title="Account settings">
+            <span className="user-avatar">{initial}</span>
+            <span className="user-name">{user?.full_name || user?.email}</span>
+          </NavLink>
           <button className="secondary" onClick={handleLogout}>
             Log out
           </button>
         </div>
       </header>
       <main className="content">
+        {user?.email === DEMO_EMAIL && (
+          <div className="form-notice notice-warning">
+            You're browsing the shared demo. It's read-only: try suggestions and the color book, then{" "}
+            <button className="list-button demo-cta" onClick={() => { logout(); navigate("/register"); }}>
+              create your own free account
+            </button>{" "}
+            to add your clothes.
+          </div>
+        )}
         <Outlet />
       </main>
     </div>

@@ -6,22 +6,23 @@ Run once after migrations (locally or in deployment):
 
 Safe to re-run — it wipes and recreates the demo user's data each time so
 deploys stay in sync with this file. Demo garment photos are generated
-locally via app.services.placeholder_art (flat icon silhouettes), never
-downloaded from anywhere.
+locally via app.services.placeholder_art (flat icon silhouettes) and stored in the
+database like any upload — never downloaded from anywhere.
 """
 
-from pathlib import Path
+import io
 
 from app.core.config import get_settings
 from app.core.security import hash_password
-from app.db.session import Base, SessionLocal, engine
+from app.db.session import SessionLocal
 from app.models.library import Library
 from app.models.outfit import Outfit, OutfitItem
 from app.models.user import User
 from app.models.wardrobe import WardrobeItem
 from app.services import color_engine, placeholder_art
+from app.services.images import process_image
 
-DEMO_EMAIL = "demo@outfitai.app"
+DEMO_EMAIL = get_settings().demo_email
 DEMO_PASSWORD = "OutfitDemo123!"
 DEMO_NAME = "Demo User"
 
@@ -54,8 +55,7 @@ OUTFIT_SEED = [
 
 
 def main():
-    settings = get_settings()
-    Base.metadata.create_all(bind=engine)
+    # Schema comes from `alembic upgrade head` — this script only fills it.
     db = SessionLocal()
 
     try:
@@ -71,19 +71,17 @@ def main():
         db.refresh(user)
         print(f"Created demo user #{user.id} ({DEMO_EMAIL})")
 
-        user_dir = Path(settings.storage_dir) / str(user.id)
-        user_dir.mkdir(parents=True, exist_ok=True)
-
         items_by_desc: dict[str, WardrobeItem] = {}
         for category, description, hexcolor in WARDROBE_SEED:
             icon = placeholder_art.render_garment_icon(category, hexcolor)
-            filename = f"{description.lower().replace(' ', '_')}.jpg"
-            dest = user_dir / filename
-            icon.convert("RGB").save(dest, "JPEG", quality=90)
+            buf = io.BytesIO()
+            icon.convert("RGB").save(buf, "JPEG", quality=90)
+            processed = process_image(buf.getvalue())
 
             item = WardrobeItem(
                 user_id=user.id,
-                image_path=str(dest),
+                image_data=processed.full,
+                thumb_data=processed.thumb,
                 category=category,
                 primary_color=hexcolor,
                 secondary_colors=[],

@@ -1,107 +1,102 @@
 # Outfit AI
 
-**Live:** https://frontend-production-ac37.up.railway.app (click "View demo" — no signup needed)
+**Live demo: https://outfit-ai-topaz.vercel.app** — click *View demo* (no sign-up needed).
 
-Upload photos of clothes in your wardrobe, get outfit suggestions scored against a local
-color-theory engine, and save the outfits you like into named libraries. Runs entirely
-locally — no external AI service or dataset, just Pillow for pixel-level color extraction and
-a from-scratch color-wheel rules engine.
-
-## Stack
-
-- **Backend**: FastAPI + SQLAlchemy + Alembic + PostgreSQL, JWT auth. No external API calls.
-- **Frontend**: React + TypeScript (Vite), React Router.
+Photograph your clothes, get outfit suggestions that suit the occasion, and save the ones you
+like into libraries. Suggestions come from a local color-theory engine — no external AI service
+or dataset.
 
 ## Features
 
-- Email/password login (JWT-based).
-- Upload wardrobe items as a single `.jpg`/`.png`, or a `.zip` of several images at once.
-- On upload, dominant colors are extracted straight from the image's pixels (Pillow's
-  median-cut quantizer — pure local computation, no network call, no pretrained model).
-  Garment *category* (top, bottom, shoes, ...) has no reliable local-only detector, so you set
-  that by hand from the Wardrobe page; color is filled in automatically either way.
-- Outfit suggestions: pairs one item per key category (top/bottom/shoes, optionally
-  outerwear) and ranks every combination purely by how well its colors score against the color
-  engine. Fully deterministic and local — see `backend/app/services/suggestion_engine.py`.
-- **Color book**: a from-scratch color-theory engine (`backend/app/services/color_engine.py`)
-  that classifies any set of colors into monochromatic / analogous / complementary /
-  split-complementary / triadic schemes, plus a curated set of named palettes. This is the same
-  engine both the suggestion generator and the browsable "Color Book" page use, so they always
-  agree.
-- Save any outfit into a named library (collection); browse/delete by library.
+- **Wardrobe** — upload photos (several at once, drag and drop, or a `.zip`). Main colors are
+  read from the pixels; you pick each item's category and can adjust color, pattern and notes.
+- **Suggestions** — occasion-aware (casual, work, formal, evening), can be built around a chosen
+  garment, shuffled, and tells you what your wardrobe is missing.
+- **Library** — save outfits into named collections and move them between collections.
+- **Color book** — the color-wheel schemes behind the scoring, plus a combination checker.
+- **Accounts** — private per user; change password or permanently delete everything.
+- **Demo** — one click, read-only sample account.
 
-## Backend setup
+## Stack
 
-```bash
-cd backend
-python3 -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
-cp .env.example .env   # fill in JWT_SECRET
-```
+FastAPI, SQLAlchemy, Alembic and PostgreSQL; React, TypeScript and Vite. Photos are stored in
+the database (resized, with thumbnails) and served only to their owner.
 
-Create the database (uses a local Postgres install — Homebrew's `postgresql` service,
-Postgres.app, or similar; no Docker involved):
+## Run locally
+
+Needs Python 3.12, Node 22+ and a local Postgres.
 
 ```bash
 psql postgres -c "CREATE ROLE outfit LOGIN PASSWORD 'outfit'"
+```
+```bash
 psql postgres -c "CREATE DATABASE outfit_ai OWNER outfit"
 ```
 
-Run migrations, seed a demo account, and start the API:
+Backend:
 
 ```bash
-alembic upgrade head
-python seed_demo.py   # creates demo@outfitai.app / OutfitDemo123! with a sample wardrobe
-uvicorn app.main:app --reload --port 8000
+cd backend && python3 -m venv .venv && source .venv/bin/activate && pip install -r requirements.txt -r requirements-dev.txt
+```
+```bash
+cd backend && source .venv/bin/activate && alembic upgrade head && python seed_demo.py && uvicorn app.main:app --reload --port 8000
 ```
 
-API docs: http://localhost:8000/docs
-
-## Frontend setup
+Frontend (second terminal):
 
 ```bash
-cd frontend
-npm install
-cp .env.example .env   # VITE_API_BASE_URL defaults to http://localhost:8000
-npm run dev
+cd frontend && npm install && npm run dev
 ```
 
-App: http://localhost:5173
+App: http://localhost:5173. API docs (development only): http://localhost:8000/docs.
 
-## Demo account
-
-`python seed_demo.py` creates a ready-to-explore account: **demo@outfitai.app** /
-**OutfitDemo123!**, pre-loaded with a 13-item wardrobe, two libraries, and three saved
-outfits. The login page also has a "View demo" button that signs into it directly — no
-credentials to type. Re-run the script anytime to reset it back to its original state.
-
-## Deployment
-
-Deployed on Railway as three services in one project: `backend` (FastAPI, Nixpacks-built —
-no Dockerfile), `frontend` (static Vite build served via `serve`), and a managed `Postgres`
-plugin. Config lives in `backend/railway.json` and `frontend/railway.json`. The backend's
-start command chains `alembic upgrade head && python seed_demo.py && uvicorn ...`, so every
-deploy migrates the schema and resets the public demo account to a clean state.
-
-To redeploy after changes (from the repo root, with the Railway CLI linked to this project):
+## Tests
 
 ```bash
-railway up backend --path-as-root --service backend --ci
-railway up frontend --path-as-root --service frontend --ci
+cd backend && source .venv/bin/activate && pytest
+```
+```bash
+cd frontend && npm test && npm run lint && npm run build
 ```
 
-If the backend's public URL ever changes, update `VITE_API_BASE_URL` on the frontend service
-and `CORS_ORIGINS` on the backend service to match, then redeploy both.
+CI runs both, and applies the migrations to a real Postgres.
 
-## Notes
+## Deploy (Vercel + Neon)
 
-- Uploaded images are stored on disk under `backend/storage/wardrobe/<user_id>/` and served
-  back via `/storage/...`. In production this currently lives on the backend container's
-  ephemeral filesystem (survives restarts, not redeploys) — attaching a Railway volume at
-  `/app/storage` would make it durable; a CLI bug blocked that at deploy time, so it's a
-  follow-up, not a blocker (the seeded demo wardrobe is unaffected either way, since it's
-  regenerated on every deploy).
-- Zip uploads are capped (`MAX_ZIP_ENTRIES`, `MAX_UPLOAD_MB` in `.env`) and sanitized against
-  zip-slip (paths are flattened, only `.jpg/.jpeg/.png` entries are accepted).
-- Nothing in this app calls out to a third-party API — color extraction and outfit scoring are
-  both pure local computation, so it works fully offline once dependencies are installed.
+`vercel.json` serves the frontend and the API (`api/index.py`) from one origin.
+
+1. Create a Postgres database (e.g. Neon) and copy its **pooled** connection string.
+2. Apply the schema and demo data from your machine:
+   ```bash
+   cd backend && source .venv/bin/activate && DATABASE_URL='<connection string>' sh -c 'alembic upgrade head && python seed_demo.py'
+   ```
+3. Set these in the Vercel project (Production):
+
+   | Variable | Value |
+   |---|---|
+   | `ENVIRONMENT` | `production` |
+   | `DATABASE_URL` | the connection string |
+   | `JWT_SECRET` | `openssl rand -hex 32` |
+   | `TRUST_PROXY_HEADERS` | `true` |
+   | `MAX_UPLOAD_MB` | `4` |
+   | `VITE_MAX_UPLOAD_MB` | `4` |
+
+4. `vercel deploy --prod`
+
+Run step 2 again after any new migration. All settings are listed in `backend/.env.example`.
+
+## Security notes
+
+Passwords are bcrypt-hashed; failed logins are rate-limited per email and IP; uploads are
+validated by content with size, pixel-count and zip-bomb limits; every record is scoped to its
+owner; production start-up fails without a strong `JWT_SECRET`.
+
+## Known limitations
+
+- No "forgot password" or email verification (needs an email provider).
+- Garment category is chosen by hand; color detection works best on a plain background.
+- HEIC photos aren't supported; export as JPEG.
+- The login token is kept in `localStorage` and can't be revoked before it expires (7 days).
+- On Vercel, uploads are limited to 4MB per request (photos are shrunk in the browser; large
+  zips need splitting).
+- Photos in Postgres suit a small user base; move to object storage if it grows.

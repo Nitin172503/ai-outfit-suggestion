@@ -2,10 +2,8 @@ import { type FormEvent, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { ApiError } from "../api/client";
+import { DEMO_EMAIL, DEMO_PASSWORD } from "../constants";
 import BrandMark from "../components/BrandMark";
-
-const DEMO_EMAIL = "demo@outfitai.app";
-const DEMO_PASSWORD = "OutfitDemo123!";
 
 export default function LoginPage() {
   const { login } = useAuth();

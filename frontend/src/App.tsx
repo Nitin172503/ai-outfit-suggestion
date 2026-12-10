@@ -9,9 +9,12 @@ import WardrobePage from "./pages/WardrobePage";
 import SuggestionsPage from "./pages/SuggestionsPage";
 import LibraryPage from "./pages/LibraryPage";
 import ColorBookPage from "./pages/ColorBookPage";
+import AccountPage from "./pages/AccountPage";
+import ErrorBoundary from "./components/ErrorBoundary";
 
 export default function App() {
   return (
+    <ErrorBoundary>
     <BrowserRouter>
       <AuthProvider>
         <Routes>
@@ -29,10 +32,12 @@ export default function App() {
             <Route path="/suggestions" element={<SuggestionsPage />} />
             <Route path="/library" element={<LibraryPage />} />
             <Route path="/color-book" element={<ColorBookPage />} />
+            <Route path="/account" element={<AccountPage />} />
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </AuthProvider>
     </BrowserRouter>
+    </ErrorBoundary>
   );
 }
